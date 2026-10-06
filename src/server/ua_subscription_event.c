@@ -1091,7 +1091,7 @@ inListOperator(UA_FilterEvalContext *ctx, size_t index) {
         res = resolveOperand(ctx, &elm->filterOperands[i], op1);
         if(res != UA_STATUSCODE_GOOD)
             continue;
-        if(op0->type == op1->type && UA_equal(op0->data, op1->data, op0->type))
+        if(UA_Variant_equal(op0, op1))
             found = true;
         UA_Variant_clear(op1);
     }
@@ -1151,6 +1151,13 @@ evaluateWhereClause(UA_FilterEvalContext *ctx) {
     /* An empty filter always succeeds */
     if(ctx->filter.whereClause.elementsSize == 0)
         return UA_STATUSCODE_GOOD;
+
+    /* Information-model filters may bypass creation-time validation. */
+    for(size_t i = 0; i < ctx->filter.whereClause.elementsSize; i++) {
+        if((UA_UInt32)ctx->filter.whereClause.elements[i].filterOperator >
+           UA_FILTEROPERATOR_BITWISEOR)
+            return UA_STATUSCODE_BADEVENTFILTERINVALID;
+    }
 
     /* Pacify some compilers by initializing the first result */
     UA_assert(ctx->top == 0);

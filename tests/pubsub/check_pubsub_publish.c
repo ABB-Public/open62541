@@ -3,6 +3,7 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/.
  *
  * Copyright (c) 2017 - 2018 Fraunhofer IOSB (Author: Andreas Ebner)
+ * Copyright 2025 (c) o6 Automation GmbH (Author: Andreas Ebner)
  */
 
 #include <open62541/server_config_default.h>
@@ -559,6 +560,49 @@ START_TEST(PublishDataSetFieldAsDeltaFrame){
         ck_assert_int_eq(retVal, UA_STATUSCODE_GOOD);
     } END_TEST
 
+START_TEST(DataSetWriterResizesSamplesAfterFieldAddition) {
+    server->config.pubSubConfig.enableDeltaFrames = true;
+    setupPublishedDataSetTestEnvironment();
+
+    UA_DataSetFieldConfig field;
+    memset(&field, 0, sizeof(field));
+    field.dataSetFieldType = UA_PUBSUB_DATASETFIELD_VARIABLE;
+    field.field.variable.fieldNameAlias = UA_STRING("first");
+    field.field.variable.publishParameters.publishedVariable =
+        UA_NODEID_NUMERIC(0, UA_NS0ID_SERVER_SERVERSTATUS_STATE);
+    field.field.variable.publishParameters.attributeId = UA_ATTRIBUTEID_VALUE;
+    ck_assert_uint_eq(UA_Server_addDataSetField(
+        server, publishedDataSet1, &field, NULL).result, UA_STATUSCODE_GOOD);
+
+    setupDataSetFieldTestEnvironment();
+    UA_PubSubManager *psm = getPSM(server);
+    UA_DataSetWriter *dsw = UA_DataSetWriter_find(psm, dataSetWriter1);
+    ck_assert(dsw != NULL);
+    dsw->config.keyFrameCount = 10;
+
+    UA_DataSetMessage message;
+    memset(&message, 0, sizeof(message));
+    lockServer(server);
+    UA_StatusCode res =
+        UA_DataSetWriter_generateDataSetMessage(psm, dsw, &message);
+    unlockServer(server);
+    ck_assert_uint_eq(res, UA_STATUSCODE_GOOD);
+    ck_assert_uint_eq(dsw->lastSamplesCount, 1);
+    UA_DataSetMessage_clear(&message);
+
+    field.field.variable.fieldNameAlias = UA_STRING("second");
+    ck_assert_uint_eq(UA_Server_addDataSetField(
+        server, publishedDataSet1, &field, NULL).result, UA_STATUSCODE_GOOD);
+    memset(&message, 0, sizeof(message));
+    lockServer(server);
+    res = UA_DataSetWriter_generateDataSetMessage(psm, dsw, &message);
+    unlockServer(server);
+    ck_assert_uint_eq(res, UA_STATUSCODE_GOOD);
+    ck_assert_uint_eq(dsw->lastSamplesCount, 2);
+    UA_DataSetMessage_clear(&message);
+}
+END_TEST
+
 /* Test DataSetOrdering reconfiguration (OPC UA Part 14, section 6.3.1.1.3) 
  * 
  * NOTE: This test validates that the DataSetOrdering mechanism is invoked correctly
@@ -999,6 +1043,64 @@ START_TEST(GetDataSetWriterStateAndConfigInvalid) {
     ck_assert_int_ne(r, UA_STATUSCODE_GOOD);
 } END_TEST
 
+/* Regression test for stack overflow in UA_Server_computeWriterGroupOffsetTable
+ * when a WriterGroup has more writers than UA_NETWORKMESSAGE_MAXMESSAGECOUNT (32).
+ * The offset-table path called generateNetworkMessage directly, bypassing the
+ * dsmCount guard present in sendNetworkMessage, writing past the fixed-size
+ * dataSetWriterIds[32] array on the stack. */
+START_TEST(ComputeOffsetTableMoreThanMaxWriters) {
+    UA_StatusCode retVal = UA_STATUSCODE_GOOD;
+
+    /* Create a PublishedDataSet with one field */
+    UA_PublishedDataSetConfig pdsConfig;
+    memset(&pdsConfig, 0, sizeof(pdsConfig));
+    pdsConfig.name = UA_STRING("PDS-MaxWriters");
+    UA_NodeId pdsId;
+    retVal = UA_Server_addPublishedDataSet(server, &pdsConfig, &pdsId).addResult;
+    ck_assert_int_eq(retVal, UA_STATUSCODE_GOOD);
+
+    UA_DataSetFieldConfig fieldConfig;
+    memset(&fieldConfig, 0, sizeof(fieldConfig));
+    fieldConfig.dataSetFieldType = UA_PUBSUB_DATASETFIELD_VARIABLE;
+    fieldConfig.field.variable.fieldNameAlias = UA_STRING("Field");
+    fieldConfig.field.variable.publishParameters.publishedVariable =
+        UA_NODEID_NUMERIC(0, UA_NS0ID_SERVER_SERVERSTATUS_STATE);
+    fieldConfig.field.variable.publishParameters.attributeId = UA_ATTRIBUTEID_VALUE;
+    retVal = UA_Server_addDataSetField(server, pdsId, &fieldConfig, NULL).result;
+    ck_assert_int_eq(retVal, UA_STATUSCODE_GOOD);
+
+    /* Create a WriterGroup */
+    UA_WriterGroupConfig wgc;
+    memset(&wgc, 0, sizeof(wgc));
+    wgc.name = UA_STRING("WG-MaxWriters");
+    wgc.publishingInterval = 100;
+    UA_NodeId wgId;
+    retVal = UA_Server_addWriterGroup(server, connection1, &wgc, &wgId);
+    ck_assert_int_eq(retVal, UA_STATUSCODE_GOOD);
+
+    /* Add 33 DataSetWriters (one more than UA_NETWORKMESSAGE_MAXMESSAGECOUNT) */
+    UA_DataSetWriterConfig dswConfig;
+    memset(&dswConfig, 0, sizeof(dswConfig));
+    dswConfig.name = UA_STRING("DSW");
+    for(size_t i = 0; i < 33; i++) {
+        UA_NodeId dswId;
+        retVal = UA_Server_addDataSetWriter(server, wgId, pdsId,
+                                             &dswConfig, &dswId);
+        ck_assert_int_eq(retVal, UA_STATUSCODE_GOOD);
+    }
+
+    /* Compute the offset table. Without the guard this would write past
+     * the on-stack dataSetWriterIds array and corrupt the stack. With the
+     * guard, computeWriterGroupOffsetTable returns an error status. */
+    UA_PubSubOffsetTable ot;
+    retVal = UA_Server_computeWriterGroupOffsetTable(server, wgId, &ot);
+    ck_assert_int_ne(retVal, UA_STATUSCODE_GOOD);
+    UA_PubSubOffsetTable_clear(&ot);
+
+    UA_Server_removeWriterGroup(server, wgId);
+    UA_Server_removePublishedDataSet(server, pdsId);
+} END_TEST
+
 int main(void) {
     TCase *tc_add_pubsub_writergroup = tcase_create("PubSub WriterGroup items handling");
     tcase_add_checked_fixture(tc_add_pubsub_writergroup, setup, teardown);
@@ -1031,6 +1133,8 @@ int main(void) {
     tcase_add_checked_fixture(tc_pubsub_publish, setup, teardown);
     tcase_add_test(tc_pubsub_publish, SinglePublishDataSetFieldAndPublishTimestampTest);
     tcase_add_test(tc_pubsub_publish, PublishDataSetFieldAsDeltaFrame);
+    tcase_add_test(tc_pubsub_publish,
+                   DataSetWriterResizesSamplesAfterFieldAddition);
 
     TCase *tc_pubsub_datasetordering = tcase_create("PubSub DataSetOrdering (OPC UA Part 14)");
     tcase_add_checked_fixture(tc_pubsub_datasetordering, setup, teardown);
@@ -1050,6 +1154,7 @@ int main(void) {
     tcase_add_test(tc_pubsub_lifecycle, TriggerWriterGroupPublishOnDisabledGroup);
     tcase_add_test(tc_pubsub_lifecycle, GetWriterGroupLastPublishTimestampInvalid);
     tcase_add_test(tc_pubsub_lifecycle, GetDataSetWriterStateAndConfigInvalid);
+    tcase_add_test(tc_pubsub_lifecycle, ComputeOffsetTableMoreThanMaxWriters);
 
     Suite *s = suite_create("PubSub WriterGroups/Writer/Fields handling and publishing");
     suite_add_tcase(s, tc_add_pubsub_writergroup);
