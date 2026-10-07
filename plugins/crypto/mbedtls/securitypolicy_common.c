@@ -1165,6 +1165,9 @@ UA_mbedTLS_ECDSA_Verify(const UA_ByteString *message,
                         mbedtls_md_type_t mdType,
                         size_t hashLen,
                         const UA_ByteString *signature) {
+    if(!signature->data || signature->length != 2 * hashLen)
+        return UA_STATUSCODE_BADSECURITYCHECKSFAILED;
+
     unsigned char hash[64];
     size_t sizeEncCoordinate = signature->length / 2;
 
@@ -1313,8 +1316,8 @@ UA_mbedTLS_HMAC_SHA256_Verify(const UA_ByteString *message,
     if(mbedErr != 0)
         return UA_STATUSCODE_BADINTERNALERROR;
 
-    UA_ByteString macBs = {32, mac};
-    if(!UA_ByteString_equal(signature, &macBs))
+    if(signature->length != sizeof(mac) ||
+       !UA_constantTimeEqual(signature->data, mac, sizeof(mac)))
         return UA_STATUSCODE_BADINTERNALERROR;
     return UA_STATUSCODE_GOOD;
 }
@@ -1348,8 +1351,8 @@ UA_mbedTLS_HMAC_SHA384_Verify(const UA_ByteString *message,
     if(mbedErr != 0)
         return UA_STATUSCODE_BADINTERNALERROR;
 
-    UA_ByteString macBs = {48, mac};
-    if(!UA_ByteString_equal(signature, &macBs))
+    if(signature->length != sizeof(mac) ||
+       !UA_constantTimeEqual(signature->data, mac, sizeof(mac)))
         return UA_STATUSCODE_BADINTERNALERROR;
     return UA_STATUSCODE_GOOD;
 }
