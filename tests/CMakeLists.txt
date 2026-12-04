@@ -513,6 +513,7 @@ if(UA_ENABLE_ENCRYPTION_MBEDTLS)
     ua_add_test(encryption/check_update_trustlist.c)
     ua_add_test(encryption/check_certificategroup.c)
     ua_add_test(encryption/check_securitypolicy_crypto.c)
+    ua_add_test(encryption/check_securitypolicy_remote_certificate.c)
 endif()
 
 if(UA_ENABLE_ENCRYPTION_OPENSSL OR UA_ENABLE_ENCRYPTION_LIBRESSL)

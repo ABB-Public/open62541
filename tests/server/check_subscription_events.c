@@ -1870,6 +1870,90 @@ START_TEST(filterCast_emptyVariant) {
     ck_assert_uint_eq(retval, UA_STATUSCODE_BADNOMATCH);
 } END_TEST
 
+/* An operand without a type (empty Variant) cannot be cast to the type of the
+ * other operand. The comparison evaluates to FALSE. */
+START_TEST(filterCast_typedAndEmptyOperand) {
+    UA_ContentFilterElement cfe;
+    UA_ExtensionObject ops[2];
+    UA_LiteralOperand lop1, lop2;
+    UA_LiteralOperand_init(&lop1);
+    UA_LiteralOperand_init(&lop2);
+
+    /* Typed first operand, empty second operand */
+    UA_Int32 v = 42;
+    UA_Variant_setScalar(&lop1.value, &v, &UA_TYPES[UA_TYPES_INT32]);
+    setupBinaryLiteralFilter(&cfe, ops, &lop1, &lop2, UA_FILTEROPERATOR_EQUALS);
+
+    UA_FilterEvalContext ctx;
+    setupFilterCtx(&ctx, &cfe, 1);
+    lockServer(server);
+    UA_StatusCode retval = evaluateWhereClause(&ctx);
+    UA_FilterEvalContext_reset(&ctx);
+    unlockServer(server);
+    ck_assert_uint_eq(retval, UA_STATUSCODE_BADNOMATCH);
+
+    /* Ordered comparison */
+    cfe.filterOperator = UA_FILTEROPERATOR_GREATERTHAN;
+    setupFilterCtx(&ctx, &cfe, 1);
+    lockServer(server);
+    retval = evaluateWhereClause(&ctx);
+    UA_FilterEvalContext_reset(&ctx);
+    unlockServer(server);
+    ck_assert_uint_eq(retval, UA_STATUSCODE_BADNOMATCH);
+
+    /* Empty first operand, typed second operand */
+    UA_Variant_init(&lop1.value);
+    UA_Variant_setScalar(&lop2.value, &v, &UA_TYPES[UA_TYPES_INT32]);
+    cfe.filterOperator = UA_FILTEROPERATOR_EQUALS;
+    setupFilterCtx(&ctx, &cfe, 1);
+    lockServer(server);
+    retval = evaluateWhereClause(&ctx);
+    UA_FilterEvalContext_reset(&ctx);
+    unlockServer(server);
+    ck_assert_uint_eq(retval, UA_STATUSCODE_BADNOMATCH);
+
+    /* Typed first operand, second operand is the unknown (null) result of
+     * another element: Equals(42, NOT(<empty>)) */
+    UA_ContentFilterElement cfe2[2];
+    UA_ExtensionObject ops0[2], ops1[1];
+    UA_LiteralOperand lopTyped, lopEmpty;
+    UA_ElementOperand eop;
+    UA_LiteralOperand_init(&lopTyped);
+    UA_LiteralOperand_init(&lopEmpty);
+    UA_ElementOperand_init(&eop);
+    UA_Variant_setScalar(&lopTyped.value, &v, &UA_TYPES[UA_TYPES_INT32]);
+    eop.index = 1;
+
+    UA_ContentFilterElement_init(&cfe2[0]);
+    cfe2[0].filterOperator = UA_FILTEROPERATOR_EQUALS;
+    cfe2[0].filterOperandsSize = 2;
+    cfe2[0].filterOperands = ops0;
+    UA_ExtensionObject_init(&ops0[0]);
+    ops0[0].encoding = UA_EXTENSIONOBJECT_DECODED_NODELETE;
+    ops0[0].content.decoded.type = &UA_TYPES[UA_TYPES_LITERALOPERAND];
+    ops0[0].content.decoded.data = &lopTyped;
+    UA_ExtensionObject_init(&ops0[1]);
+    ops0[1].encoding = UA_EXTENSIONOBJECT_DECODED_NODELETE;
+    ops0[1].content.decoded.type = &UA_TYPES[UA_TYPES_ELEMENTOPERAND];
+    ops0[1].content.decoded.data = &eop;
+
+    UA_ContentFilterElement_init(&cfe2[1]);
+    cfe2[1].filterOperator = UA_FILTEROPERATOR_NOT;
+    cfe2[1].filterOperandsSize = 1;
+    cfe2[1].filterOperands = ops1;
+    UA_ExtensionObject_init(&ops1[0]);
+    ops1[0].encoding = UA_EXTENSIONOBJECT_DECODED_NODELETE;
+    ops1[0].content.decoded.type = &UA_TYPES[UA_TYPES_LITERALOPERAND];
+    ops1[0].content.decoded.data = &lopEmpty;
+
+    setupFilterCtx(&ctx, cfe2, 2);
+    lockServer(server);
+    retval = evaluateWhereClause(&ctx);
+    UA_FilterEvalContext_reset(&ctx);
+    unlockServer(server);
+    ck_assert_uint_eq(retval, UA_STATUSCODE_BADNOMATCH);
+} END_TEST
+
 /* Test implicit numeric cast for different integer types */
 START_TEST(filterCast_numericTypes) {
     UA_ContentFilterElement cfe;
@@ -2728,6 +2812,7 @@ static Suite *testSuite_Client(void) {
     tcase_add_test(tc_server, filterCast_localizedTextToString);
     tcase_add_test(tc_server, filterCast_qualifiedNameToString);
     tcase_add_test(tc_server, filterCast_emptyVariant);
+    tcase_add_test(tc_server, filterCast_typedAndEmptyOperand);
     tcase_add_test(tc_server, filterCast_numericTypes);
     tcase_add_test(tc_server, createEventEx_withFilters);
     tcase_add_test(tc_server, filterBitwiseTypeMismatch);

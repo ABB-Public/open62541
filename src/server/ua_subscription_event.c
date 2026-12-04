@@ -443,10 +443,12 @@ static UA_Byte convertLookupIndex[UA_DATATYPEKINDS] = {
 };
 
 /* Returns the target type for implicit cassting or NULL if no implicit casting
- * is possible */
+ * is possible. Operands without a type (empty Variant) cannot be cast. */
 static const UA_DataType *
 implicitCastTargetType(const UA_DataType *t1, const UA_DataType *t2) {
-    if(!t1 || t1 == t2)
+    if(!t1 || !t2)
+        return NULL;
+    if(t1 == t2)
         return t1;
 
     /* Get the type precedence. Return if no implicit casting is possible. */

@@ -387,6 +387,11 @@ parseRemoteCertificate_sp_basic256(Basic256_ChannelContext *cc,
     if(mbedErr)
         return UA_STATUSCODE_BADSECURITYCHECKSFAILED;
 
+    /* The key must be an RSA key. Other key types (e.g. EC) have no RSA
+     * context to read the key length from. */
+    if(!mbedtls_pk_can_do(&cc->remoteCertificate.pk, MBEDTLS_PK_RSA))
+        return UA_STATUSCODE_BADCERTIFICATEUSENOTALLOWED;
+
     /* Check the key length */
 #if MBEDTLS_VERSION_NUMBER >= 0x02060000 && MBEDTLS_VERSION_NUMBER < 0x03000000
     mbedtls_rsa_context *rsaContext = mbedtls_pk_rsa(cc->remoteCertificate.pk);
